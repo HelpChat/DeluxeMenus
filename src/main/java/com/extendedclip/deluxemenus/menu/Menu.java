@@ -11,6 +11,7 @@ import com.extendedclip.deluxemenus.utils.StringUtils;
 
 import java.util.*;
 import java.util.Map.Entry;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
 
 import net.kyori.adventure.text.Component;
@@ -25,7 +26,11 @@ import org.jetbrains.annotations.Nullable;
 public class Menu {
 
     private static final Map<String, Menu> menus = new HashMap<>();
-    private static final Set<MenuHolder> menuHolders = new HashSet<>();
+    // Concurrent because it is also read off the main thread (placeholders, refresh tasks).
+    private static final Set<MenuHolder> menuHolders = ConcurrentHashMap.newKeySet();
+    // Player UUID -> the newest menu that is still being built for them. Removed when the player quits or a newer
+    // openMenu() replaces it, so the sync open step knows it must not open (and leak) this holder.
+    private static final Map<UUID, MenuHolder> pendingOpens = new ConcurrentHashMap<>();
     private static final Map<UUID, Menu> lastOpenedMenus = new HashMap<>();
 
     private final DeluxeMenus plugin;
@@ -102,6 +107,7 @@ public class Menu {
             }
         }
         menus.clear();
+        pendingOpens.clear();
     }
 
     public static int getLoadedMenuSize() {
@@ -190,8 +196,7 @@ public class Menu {
 
         MenuHolder holder = optionalHolder.get();
 
-        holder.stopPlaceholderUpdate();
-        holder.stopRefreshTask();
+        holder.markClosed();
 
         if (executeCloseActions) {
             holder.getMenu().map(Menu::options).map(MenuOptions::closeHandler).flatMap(h -> h).ifPresent(h -> h.onClick(holder));
@@ -208,10 +213,26 @@ public class Menu {
     }
 
     public static void closeMenuForShutdown(final @NotNull DeluxeMenus plugin, final @NotNull Player player) {
-        getMenuHolder(player).ifPresent(MenuHolder::stopPlaceholderUpdate);
+        getMenuHolder(player).ifPresent(MenuHolder::markClosed);
 
         player.closeInventory();
         cleanInventory(plugin, player);
+    }
+
+    /**
+     * Cancels a menu open that is still being built for this player. Called when the player quits, so the open
+     * cannot finish afterwards and register a holder for a player who is gone.
+     */
+    public static void cancelPendingOpen(final @NotNull Player player) {
+        pendingOpens.remove(player.getUniqueId());
+    }
+
+    /**
+     * Drops a holder whose player disconnected without the menu being closed. Main thread only.
+     */
+    static void discardHolder(final @NotNull MenuHolder holder) {
+        holder.markClosed();
+        menuHolders.remove(holder);
     }
 
     public static void closeMenu(final @NotNull DeluxeMenus plugin, final @NotNull Player player, final boolean close) {
@@ -293,7 +314,15 @@ public class Menu {
             return;
         }
 
+        final UUID viewerId = viewer.getUniqueId();
+        // Newest open wins: this replaces any older open for this player that is still being built.
+        pendingOpens.put(viewerId, holder);
+
         Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            // The player quit, or a newer openMenu() replaced this one. Don't bother building it.
+            if (pendingOpens.get(viewerId) != holder) {
+                return;
+            }
 
             Set<MenuItem> activeItems = new HashSet<>();
 
@@ -329,6 +358,7 @@ public class Menu {
             }
 
             if (activeItems.isEmpty()) {
+                pendingOpens.remove(viewerId, holder);
                 return;
             }
 
@@ -383,28 +413,40 @@ public class Menu {
             final boolean updatePlaceholders = update;
 
             Bukkit.getScheduler().runTask(plugin, () -> {
-                if(options.refresh()) {
+                // Drop this open if the player quit (or a newer open replaced it) while the menu was being built.
+                // Without this, the holder would be registered and its tasks started for a player who is gone,
+                // and nothing would ever close it. isConnected() checks this exact Player object, unlike
+                // isOnline(), which is also true when the same player has already rejoined.
+                if (!pendingOpens.remove(viewerId, holder) || !viewer.isConnected()) {
+                    holder.markClosed();
+                    return;
+                }
+
+                if (isInMenu(viewer)) {
+                    closeMenu(plugin, viewer, false);
+                }
+
+                // null means the open did not happen (for example InventoryOpenEvent was cancelled).
+                if (viewer.openInventory(inventory) == null) {
+                    holder.markClosed();
+                    return;
+                }
+
+                menuHolders.add(holder);
+
+                if (options.refresh()) {
                     holder.startRefreshTask();
                 }
 
-                if (isInMenu(holder.getViewer())) {
-                    closeMenu(plugin, holder.getViewer(), false);
+                if (updatePlaceholders) {
+                    holder.startUpdatePlaceholdersTask();
                 }
 
-                viewer.openInventory(inventory);
-                menuHolders.add(holder);
-
-        if (updatePlaceholders) {
-          holder.startUpdatePlaceholdersTask();
-        }
-      });
-
-      Bukkit.getScheduler().runTask(plugin, () -> {
-        DeluxeMenusOpenMenuEvent openEvent = new DeluxeMenusOpenMenuEvent(viewer, holder);
-        Bukkit.getPluginManager().callEvent(openEvent);
-      });
-    });
-  }
+                DeluxeMenusOpenMenuEvent openEvent = new DeluxeMenusOpenMenuEvent(viewer, holder);
+                Bukkit.getPluginManager().callEvent(openEvent);
+            });
+        });
+    }
 
     public void refreshForAll() {
         menuHolders.stream().filter(menuHolder -> menuHolder.getMenuName().equalsIgnoreCase(options.name())).forEach(MenuHolder::refreshMenu);

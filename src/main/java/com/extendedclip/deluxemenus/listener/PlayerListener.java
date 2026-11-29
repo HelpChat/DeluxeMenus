@@ -60,6 +60,9 @@ public class PlayerListener extends Listener {
     public void onLeave(PlayerQuitEvent event) {
         Player player = event.getPlayer();
 
+        // A menu that is still being built must not open after the player has left.
+        Menu.cancelPendingOpen(player);
+
         if (Menu.isInMenu(player)) {
             Menu.closeMenu(plugin, player, false);
         }

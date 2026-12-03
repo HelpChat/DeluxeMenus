@@ -33,6 +33,9 @@ public class MenuHolder implements InventoryHolder {
     private BukkitTask refreshTask = null;
     private Inventory inventory;
     private boolean updating;
+    // Set once the menu is closed (or never opened). A closed holder never starts tasks again. Volatile because the
+    // repeating tasks read it on async threads.
+    private volatile boolean closed = false;
     private boolean parsePlaceholdersInArguments;
     private boolean parsePlaceholdersAfterArguments;
     private Map<String, String> typedArgs;
@@ -124,6 +127,9 @@ public class MenuHolder implements InventoryHolder {
     }
 
     public void refreshMenu() {
+        if (closed) {
+            return;
+        }
 
         Optional<Menu> optionalMenu = getMenu();
         if (optionalMenu.isEmpty()) {
@@ -173,10 +179,20 @@ public class MenuHolder implements InventoryHolder {
             }
 
             if (active.isEmpty()) {
-                Menu.closeMenu(plugin, getViewer(), true);
+                // Close on the main thread, and only if this is still the player's open menu (not a newer one).
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    if (Menu.getMenuHolder(getViewer()).orElse(null) == this) {
+                        Menu.closeMenu(plugin, getViewer(), true);
+                    }
+                });
+                return;
             }
 
             Bukkit.getScheduler().runTask(plugin, () -> {
+                // Closed while refreshing: don't touch it, and above all don't restart its update task.
+                if (closed) {
+                    return;
+                }
 
                 boolean update = false;
 
@@ -236,7 +252,42 @@ public class MenuHolder implements InventoryHolder {
         }
     }
 
+    /**
+     * Marks this holder as closed and stops its tasks. After this, the start methods do nothing.
+     */
+    void markClosed() {
+        closed = true;
+        stopPlaceholderUpdate();
+        stopRefreshTask();
+    }
+
+    public boolean isClosed() {
+        return closed;
+    }
+
+    /**
+     * Safety net for the repeating tasks: cancels the task if this holder is closed or its player disconnected.
+     * A holder whose player is gone but was never closed is also removed from the open menus on the main thread.
+     *
+     * @return true if the task was cancelled and should not run
+     */
+    private boolean stopIfAbandoned(final @NotNull BukkitRunnable task) {
+        if (!closed && viewer.isConnected()) {
+            return false;
+        }
+
+        task.cancel();
+        if (!closed && plugin.isEnabled()) {
+            Bukkit.getScheduler().runTask(plugin, () -> Menu.discardHolder(this));
+        }
+        return true;
+    }
+
     public void startRefreshTask() {
+        if (closed) {
+            return;
+        }
+
         if(refreshTask != null) {
             stopRefreshTask();
         }
@@ -244,6 +295,10 @@ public class MenuHolder implements InventoryHolder {
         refreshTask = new BukkitRunnable() {
             @Override
             public void run() {
+                if (stopIfAbandoned(this)) {
+                    return;
+                }
+
                 refreshMenu();
             }
         }.runTaskTimerAsynchronously(plugin, 20L,
@@ -254,6 +309,9 @@ public class MenuHolder implements InventoryHolder {
     }
 
     public void startUpdatePlaceholdersTask() {
+        if (closed) {
+            return;
+        }
 
         if (updateTask != null) {
             stopPlaceholderUpdate();
@@ -263,6 +321,10 @@ public class MenuHolder implements InventoryHolder {
 
             @Override
             public void run() {
+
+                if (stopIfAbandoned(this)) {
+                    return;
+                }
 
                 if (updating) {
                     return;

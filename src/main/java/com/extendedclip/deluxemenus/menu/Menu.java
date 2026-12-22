@@ -7,7 +7,7 @@ import com.extendedclip.deluxemenus.menu.command.RegistrableMenuCommand;
 import com.extendedclip.deluxemenus.menu.options.MenuOptions;
 import com.extendedclip.deluxemenus.requirement.RequirementList;
 import com.extendedclip.deluxemenus.utils.DebugLevel;
-import com.extendedclip.deluxemenus.utils.StringUtils;
+import com.extendedclip.deluxemenus.utils.MenuText;
 
 import java.util.*;
 import java.util.Map.Entry;
@@ -337,7 +337,7 @@ public class Menu {
 
             this.options.openHandler().ifPresent(h -> h.onClick(holder));
 
-            Component title = StringUtils.color(holder.setPlaceholdersAndArguments(this.options.title()));
+            Component title = MenuText.parse(holder.setPlaceholdersAndArguments(this.options.title()));
 
             Inventory inventory;
 

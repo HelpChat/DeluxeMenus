@@ -70,18 +70,19 @@ public class StringUtils {
     }
 
     /**
-     * Parses item display name / lore text.
+     * Parses item display name / lore text, which may contain MiniMessage tags.
      *
      * @param suppressDefaultItalics when {@code true}, italics are turned off for any part of the
      *                               text that does not set them, so item text is non-italic unless
-     *                               the author writes {@code &o}. When {@code false} italics are
-     *                               left untouched and the server's default applies. On 1.20.6
-     *                               that renders unformatted text italic. See
+     *                               the author writes {@code &o} or {@code <italic>}. When
+     *                               {@code false} italics are left untouched and the server's
+     *                               default applies. On 1.20.6 that renders unformatted text
+     *                               italic. See
      *                               {@code GeneralConfig#suppressDefaultItalics}.
      */
     @NotNull
     public static Component colorItemText(@NotNull final String input, final boolean suppressDefaultItalics) {
-        final Component component = color(input);
+        final Component component = MenuText.parse(input);
         return suppressDefaultItalics
                 ? component.applyFallbackStyle(TextDecoration.ITALIC.withState(false))
                 : component;

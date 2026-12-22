@@ -19,6 +19,9 @@ bstats = "3.2.1"
 # Implementation
 nashorn = "15.7"
 
+# Test
+junit = "5.12.2"
+
 [libraries]
 # Compile only
 paper = { module = "io.papermc.paper:paper-api", version.ref = "paper" }
@@ -40,3 +43,8 @@ sig = { module = "io.github.valerashimchuck:simpleitemgenerator-api", version.re
 # Implementation
 nashorn = { module = "org.openjdk.nashorn:nashorn-core", version.ref = "nashorn" }
 bstats = { module = "org.bstats:bstats-bukkit", version.ref = "bstats" }
+
+# Test
+junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
+junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
+junit-launcher = { module = "org.junit.platform:junit-platform-launcher" }
